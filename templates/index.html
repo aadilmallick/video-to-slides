@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slide Extractor SAAS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/htmx.org@2.0.0"></script>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
+    <div class="max-w-2xl w-full bg-white rounded-xl shadow-lg p-8">
+        <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">Video to PDF Slide Extractor</h1>
+
+        <p class="text-gray-600 mb-8 text-center">
+            Upload your presentation video, and we'll extract the slides and create a PDF for you.
+        </p>
+
+        <form id="upload-form"
+              hx-post="/video-upload"
+              hx-target="#response-area"
+              hx-swap="innerHTML"
+              hx-encoding="multipart/form-data"
+              class="space-y-6">
+
+            <div class="flex items-center justify-center w-full">
+                <label for="video" class="flex flex-col items-center justify-center w-full h-64 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition duration-300">
+                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                        <svg class="w-10 h-10 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                        </svg>
+                        <p class="mb-2 text-sm text-gray-500"><span class="font-semibold">Click to upload</span> or drag and drop</p>
+                        <p class="text-xs text-gray-400">MP4, AVI, MOV, etc.</p>
+                    </div>
+                    <input id="video" name="file" type="file" class="hidden" required accept="video/*" onchange="updateFileName(this)"/>
+                </label>
+            </div>
+
+            <div id="file-name" class="text-sm text-gray-600 text-center hidden"></div>
+
+            <button type="submit"
+                    class="w-full bg-indigo-600 text-white font-semibold py-3 rounded-lg hover:bg-indigo-700 transition duration-300 flex items-center justify-center">
+                <span>Process Video</span>
+                <img id="spinner" class="htmx-indicator ml-3 w-5 h-5 animate-spin" src="https://www.svgrepo.com/show/448500/loading.svg" alt="Loading...">
+            </button>
+        </form>
+
+        <div id="response-area" class="mt-8">
+            <!-- HTMX will inject content here -->
+        </div>
+    </div>
+
+    <script>
+        function updateFileName(input) {
+            const fileNameDiv = document.getElementById('file-name');
+            if (input.files && input.files.length > 0) {
+                fileNameDiv.textContent = `Selected file: ${input.files[0].name}`;
+                fileNameDiv.classList.remove('hidden');
+            } else {
+                fileNameDiv.classList.add('hidden');
+            }
+        }
+
+        // Handle the download after successful processing
+        document.body.addEventListener('htmx:beforeRequest', function(evt) {
+            // For binary responses, we need to ensure the response is handled correctly
+            if (evt.detail.xhr.upload) {
+                evt.detail.xhr.responseType = 'blob';
+            }
+        });
+
+        document.body.addEventListener('htmx:afterRequest', function(evt) {
+            const xhr = evt.detail.xhr;
+            if (evt.detail.successful) {
+                const contentType = xhr.getResponseHeader('Content-Type');
+                if (contentType === 'application/pdf') {
+                    const blob = xhr.response; // Since we set responseType = 'blob'
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'extracted_slides.pdf';
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.getElementById('response-area').innerHTML = '<div class="p-4 bg-green-100 text-green-700 rounded-lg">Success! Your PDF is downloading.</div>';
+                } else if (xhr.response instanceof Blob) {
+                    // If it returned HTML but we expected Blob (because we set responseType='blob')
+                    // we need to read the blob as text to show the error/info message
+                    const reader = new FileReader();
+                    reader.onload = function() {
+                        document.getElementById('response-area').innerHTML = reader.result;
+                    };
+                    reader.readAsText(xhr.response);
+                }
+            } else {
+                // Error handling
+                if (xhr.response instanceof Blob) {
+                    const reader = new FileReader();
+                    reader.onload = function() {
+                        document.getElementById('response-area').innerHTML = reader.result;
+                    };
+                    reader.readAsText(xhr.response);
+                } else {
+                     document.getElementById('response-area').innerHTML = '<div class="p-4 bg-red-100 text-red-700 rounded-lg">An unexpected error occurred.</div>';
+                }
+            }
+        });
+    </script>
+</body>
+</html>
