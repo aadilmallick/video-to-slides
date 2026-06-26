@@ -1,0 +1,12 @@
+[project]
+name = "automated-slide-extraction"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.0",
+    "opencv-python>=4.13.0.92",
+    "pillow>=12.2.0",
+    "pillow-avif-plugin>=1.5.5",
+]
