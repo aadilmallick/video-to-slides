@@ -1,6 +1,6 @@
 # Video to PDF Slide Extractor
 
-Upload a presentation video and download its extracted slides as a PDF.
+Upload a presentation video or provide a YouTube URL and download its extracted slides as a PDF. Supports automatic slide-change detection or extracting frames at specific timestamps (e.g. `0:01, 2:02, 25:43, 1:02:06`).
 
 ## Run
 
@@ -14,9 +14,20 @@ uv run --no-dev python main.py
 Open `http://127.0.0.1:8000`. `HOST` and `PORT` override the localhost-only
 defaults; for containers, explicitly set `HOST=0.0.0.0`. On minimal Linux systems,
 the OpenCV wheel also requires the distribution's OpenGL and GLib runtime
-libraries (Debian: `libgl1` and `libglib2.0-0`).
+libraries (Debian: `libgl1` and `libglib2.0-0`), and `ffmpeg` is recommended for
+`yt-dlp`.
 
-Videos are capped at 500 MiB when copied into a private session directory.
+### Docker
+
+The `Dockerfile` includes `uv`, `yt-dlp`, `ffmpeg`, and OpenCV runtime libraries:
+
+```sh
+docker build -t video-to-slides .
+docker run -p 8000:8000 video-to-slides
+```
+
+Videos (uploaded or downloaded via `yt-dlp`) are capped at 500 MiB inside a
+private session directory.
 Session files are deleted after the response has been delivered, including on
 processing failures. Configure an ingress/reverse-proxy request-body limit as
 well: FastAPI parses multipart uploads into temporary storage before the route

@@ -114,3 +114,123 @@ def test_natural_order_and_empty_pdf(tmp_path):
     for path in paths:
         Image.new("RGB", (8, 8), "white").save(path, "AVIF")
     assert utils.convert_avif_to_pdf(tmp_path, tmp_path / "output.pdf").is_file()
+
+
+def test_parse_timestamps_valid():
+    """Parse SS, MM:SS, HH:MM:SS, and decimal timestamps."""
+    assert utils.parse_timestamps("0:01, 2:02, 25:43, 1:02:06") == [
+        1.0,
+        122.0,
+        1543.0,
+        3726.0,
+    ]
+    assert utils.parse_timestamps("45\n1:02.5") == [45.0, 62.5]
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "   ", "abc", "1:60", "1:60:00", "-5", "1:2:3:4", "1:-2"]
+)
+def test_parse_timestamps_invalid(raw):
+    """Reject empty or malformed timestamp lists."""
+    with pytest.raises(ValueError):
+        utils.parse_timestamps(raw)
+
+
+def test_extract_frames_at_timestamps_real_video(tmp_path):
+    """Extract specific frames at timestamps from a real video and convert to PDF."""
+    video = tmp_path / "input.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 1, (64, 64))
+    assert writer.isOpened()
+    try:
+        for value in (0, 128, 255):
+            writer.write(np.full((64, 64, 3), value, dtype=np.uint8))
+    finally:
+        writer.release()
+
+    slides = tmp_path / "slides"
+    assert utils.extract_frames_at_timestamps(video, slides, [0.0, 2.0]) == 2
+    pdf = utils.convert_avif_to_pdf(slides, tmp_path / "slides.pdf")
+    assert pdf.read_bytes().startswith(b"%PDF")
+    assert pdf.read_bytes().count(b"/Type /Page\n") == 2
+
+
+def test_extract_frames_at_timestamps_error_releases_capture(monkeypatch, tmp_path):
+    """Release capture on unopened video or out-of-range timestamp."""
+    unopened = fake_capture(opened=False)
+    monkeypatch.setattr(utils.cv2, "VideoCapture", Mock(return_value=unopened))
+    with pytest.raises(ValueError, match="Could not open"):
+        utils.extract_frames_at_timestamps("bad", tmp_path, [1.0])
+    unopened.release.assert_called_once()
+
+    cap = Mock()
+    cap.isOpened.return_value = True
+    cap.read.return_value = (False, None)
+    monkeypatch.setattr(utils.cv2, "VideoCapture", Mock(return_value=cap))
+    with pytest.raises(ValueError, match="out of range"):
+        utils.extract_frames_at_timestamps("video", tmp_path, [999.0])
+    cap.release.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtu.be/dQw4w9WgXcQ",
+        "http://m.youtube.com/watch?v=abc123",
+    ],
+)
+def test_validate_youtube_url_valid(url):
+    """Accept standard HTTP(S) YouTube URLs."""
+    assert utils.validate_youtube_url(f"  {url}  ") == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "not a url",
+        "file:///etc/passwd",
+        "https://example.com/watch?v=1",
+        "https://youtube.com",
+        "ftp://youtube.com/watch?v=1",
+    ],
+)
+def test_validate_youtube_url_invalid(url):
+    """Reject non-YouTube URLs and unsafe schemes."""
+    with pytest.raises(ValueError, match="valid YouTube URL"):
+        utils.validate_youtube_url(url)
+
+
+def test_download_youtube_video(monkeypatch, tmp_path):
+    """Download YouTube video via yt-dlp and enforce size limits."""
+    import yt_dlp
+
+    downloaded_file = tmp_path / "youtube_video.mp4"
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=True):
+            downloaded_file.write_bytes(b"video-bytes")
+            return {"id": "123", "ext": "mp4"}
+
+        def prepare_filename(self, info):
+            return str(downloaded_file)
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    result = utils.download_youtube_video(
+        "https://youtu.be/dQw4w9WgXcQ", tmp_path, max_bytes=1024
+    )
+    assert result == downloaded_file
+
+    with pytest.raises(ValueError, match="maximum allowed size"):
+        utils.download_youtube_video(
+            "https://youtu.be/dQw4w9WgXcQ", tmp_path, max_bytes=4
+        )

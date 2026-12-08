@@ -11,9 +11,20 @@
     <div class="max-w-2xl w-full bg-white rounded-xl shadow-lg p-8">
         <h1 class="text-3xl font-bold text-gray-800 mb-6 text-center">Video to PDF Slide Extractor</h1>
 
-        <p class="text-gray-600 mb-8 text-center">
-            Upload your presentation video, and we'll extract the slides and create a PDF for you.
+        <p class="text-gray-600 mb-6 text-center">
+            Upload a presentation video or enter a YouTube URL, and we'll extract the slides and create a PDF for you.
         </p>
+
+        <div class="flex rounded-lg bg-gray-100 p-1 mb-6" role="tablist" aria-label="Video source">
+            <button type="button" id="tab-upload" role="tab" aria-selected="true"
+                    class="flex-1 py-2 px-4 rounded-md text-sm font-semibold bg-white text-indigo-600 shadow-sm transition">
+                Upload Video
+            </button>
+            <button type="button" id="tab-youtube" role="tab" aria-selected="false"
+                    class="flex-1 py-2 px-4 rounded-md text-sm font-semibold text-gray-600 hover:text-gray-800 transition">
+                YouTube URL
+            </button>
+        </div>
 
         <form id="upload-form"
               action="/video-upload"
@@ -21,24 +32,61 @@
               enctype="multipart/form-data"
               class="space-y-6">
 
-            <div class="flex items-center justify-center w-full">
-                <label for="video" class="upload-picker relative flex flex-col items-center justify-center w-full h-64 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition duration-300">
-                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
-                        <svg class="w-10 h-10 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
-                        </svg>
-                        <p class="mb-2 text-sm text-gray-500"><span class="font-semibold">Click to upload</span> or drag and drop</p>
-                        <p class="text-xs text-gray-400">MP4, AVI, MOV, etc.</p>
-                    </div>
-                    <input id="video" name="file" type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" aria-label="Upload presentation video" required accept="video/*"/>
-                </label>
+            <div id="upload-panel">
+                <div class="flex items-center justify-center w-full">
+                    <label for="video" class="upload-picker relative flex flex-col items-center justify-center w-full h-56 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition duration-300">
+                        <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                            <svg class="w-10 h-10 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                            </svg>
+                            <p class="mb-2 text-sm text-gray-500"><span class="font-semibold">Click to upload</span> or drag and drop</p>
+                            <p class="text-xs text-gray-400">MP4, AVI, MOV, etc.</p>
+                        </div>
+                        <input id="video" name="file" type="file" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer" aria-label="Upload presentation video" required accept="video/*"/>
+                    </label>
+                </div>
+                <div id="file-name" class="mt-2 text-sm text-gray-600 text-center hidden"></div>
             </div>
 
-            <div id="file-name" class="text-sm text-gray-600 text-center hidden"></div>
+            <div id="youtube-panel" class="hidden">
+                <label for="youtube-url" class="block text-sm font-medium text-gray-700 mb-2">YouTube Video URL</label>
+                <input id="youtube-url"
+                       name="youtube_url"
+                       type="url"
+                       placeholder="youtube.com/watch?v=..."
+                       disabled
+                       class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"/>
+                <p class="mt-2 text-xs text-gray-500">Supports youtube.com and youtu.be links (max 500 MiB).</p>
+            </div>
+
+            <div class="border-t border-gray-200 pt-4 space-y-3">
+                <span class="block text-sm font-medium text-gray-700">Extraction Mode</span>
+                <div class="flex flex-col sm:flex-row gap-3">
+                    <label class="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input type="radio" name="extraction_mode" value="auto" checked class="text-indigo-600 focus:ring-indigo-500"/>
+                        <span>Auto-detect slides</span>
+                    </label>
+                    <label class="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input type="radio" name="extraction_mode" value="timestamps" class="text-indigo-600 focus:ring-indigo-500"/>
+                        <span>Specific timestamps</span>
+                    </label>
+                </div>
+
+                <div id="timestamps-panel" class="hidden pt-1">
+                    <label for="timestamps" class="block text-sm font-medium text-gray-700 mb-1">Timestamps</label>
+                    <textarea id="timestamps"
+                              name="timestamps"
+                              rows="2"
+                              disabled
+                              placeholder="0:01, 2:02, 25:43, 1:02:06"
+                              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"></textarea>
+                    <p class="mt-1 text-xs text-gray-500">Comma- or newline-separated timestamps (SS, MM:SS, or HH:MM:SS).</p>
+                </div>
+            </div>
 
             <button type="submit"
                     class="w-full bg-indigo-600 text-white font-semibold py-3 rounded-lg hover:bg-indigo-700 transition duration-300 flex items-center justify-center">
-                <span>Process Video</span>
+                <span id="submit-label">Process Video</span>
                 <span id="spinner" class="hidden ml-3 w-5 h-5 animate-spin" aria-hidden="true">↻</span>
             </button>
         </form>
