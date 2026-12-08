@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Slide Extractor SAAS</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/htmx.org@2.0.0"></script>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet" integrity="sha384-HtMZLkYo+pR5/u7zCzXxMJP6QoNnQJt1qkHM0EaOPvGDIzaVZbmYr/TlvUZ/sKAg" crossorigin="anonymous">
+    <script src="https://unpkg.com/htmx.org@2.0.0" integrity="sha384-wS5l5IKJBvK6sPTKa2WZ1js3d947pvWXbPJ1OmWfEuxLgeHcEbjUUA5i9V5ZkpCw" crossorigin="anonymous"></script>
 </head>
 <body class="bg-gray-100 min-h-screen flex flex-col items-center justify-center p-4">
     <div class="max-w-2xl w-full bg-white rounded-xl shadow-lg p-8">
@@ -23,7 +23,7 @@
               class="space-y-6">
 
             <div class="flex items-center justify-center w-full">
-                <label for="video" class="flex flex-col items-center justify-center w-full h-64 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition duration-300">
+                <label for="video" class="flex flex-col items-center justify-center w-full h-64 border-2 border-dashed border-gray-300 rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 focus-within:ring-2 focus-within:ring-indigo-500 transition duration-300">
                     <div class="flex flex-col items-center justify-center pt-5 pb-6">
                         <svg class="w-10 h-10 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
@@ -31,7 +31,7 @@
                         <p class="mb-2 text-sm text-gray-500"><span class="font-semibold">Click to upload</span> or drag and drop</p>
                         <p class="text-xs text-gray-400">MP4, AVI, MOV, etc.</p>
                     </div>
-                    <input id="video" name="file" type="file" class="hidden" required accept="video/*" onchange="updateFileName(this)"/>
+                    <input id="video" name="file" type="file" class="sr-only" required accept="video/*" onchange="updateFileName(this)"/>
                 </label>
             </div>
 
@@ -40,7 +40,10 @@
             <button type="submit"
                     class="w-full bg-indigo-600 text-white font-semibold py-3 rounded-lg hover:bg-indigo-700 transition duration-300 flex items-center justify-center">
                 <span>Process Video</span>
-                <img id="spinner" class="htmx-indicator ml-3 w-5 h-5 animate-spin" src="https://www.svgrepo.com/show/448500/loading.svg" alt="Loading...">
+                <svg id="spinner" class="htmx-indicator ml-3 w-5 h-5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
             </button>
         </form>
 
@@ -85,25 +88,25 @@
                 } else if (xhr.response instanceof Blob) {
                     // If it returned HTML but we expected Blob (because we set responseType='blob')
                     // we need to read the blob as text to show the error/info message
-                    const reader = new FileReader();
-                    reader.onload = function() {
-                        document.getElementById('response-area').innerHTML = reader.result;
-                    };
-                    reader.readAsText(xhr.response);
+                    showBlobMessage(xhr.response);
                 }
             } else {
                 // Error handling
                 if (xhr.response instanceof Blob) {
-                    const reader = new FileReader();
-                    reader.onload = function() {
-                        document.getElementById('response-area').innerHTML = reader.result;
-                    };
-                    reader.readAsText(xhr.response);
+                    showBlobMessage(xhr.response);
                 } else {
                      document.getElementById('response-area').innerHTML = '<div class="p-4 bg-red-100 text-red-700 rounded-lg">An unexpected error occurred.</div>';
                 }
             }
         });
+
+        function showBlobMessage(blob) {
+            const reader = new FileReader();
+            reader.onload = function() {
+                document.getElementById('response-area').textContent = reader.result;
+            };
+            reader.readAsText(blob);
+        }
     </script>
 </body>
 </html>

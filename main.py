@@ -1,8 +1,11 @@
+import logging
 import os
+import re
 import shutil
 import uuid
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request, BackgroundTasks
+from typing import Annotated
+from fastapi import FastAPI, UploadFile, File, Request, BackgroundTasks
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -10,10 +13,12 @@ import anyio
 from utils import extract_slides_from_video, convert_avif_to_pdf
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
 
 # Setup directories
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
+MAX_UPLOAD_SIZE = 500 * 1024 * 1024
 
 # Templates
 templates = Jinja2Templates(directory="templates")
@@ -35,10 +40,11 @@ async def index(request: Request):
 @app.post("/video-upload")
 async def upload_video(
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(...)
+    file: Annotated[UploadFile, File(...)]
 ):
     # Validate file type
-    if not file.content_type.startswith("video/"):
+    content_type = file.content_type or ""
+    if not content_type.startswith("video/"):
         return HTMLResponse(
             content='<div class="p-4 bg-red-100 text-red-700 rounded-lg">Error: Please upload a valid video file.</div>',
             status_code=400
@@ -48,14 +54,32 @@ async def upload_video(
     session_dir = UPLOAD_DIR / session_id
     session_dir.mkdir()
 
-    video_path = session_dir / file.filename
+    extension = Path(file.filename or "").suffix
+    if not re.fullmatch(r"\.[A-Za-z0-9]{1,10}", extension):
+        extension = ""
+    video_path = session_dir / f"upload{extension}"
     slides_dir = session_dir / "slides"
     pdf_path = session_dir / "extracted_slides.pdf"
 
     try:
         # Save uploaded file
+        too_large = False
         with video_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            size = 0
+            while chunk := file.file.read(min(1024 * 1024, MAX_UPLOAD_SIZE + 1 - size)):
+                size += len(chunk)
+                if size > MAX_UPLOAD_SIZE:
+                    too_large = True
+                    break
+                buffer.write(chunk)
+
+        if too_large:
+            video_path.unlink(missing_ok=True)
+            cleanup_session(session_dir)
+            return HTMLResponse(
+                content='<div class="p-4 bg-red-100 text-red-700 rounded-lg">Error: The uploaded video is too large.</div>',
+                status_code=413
+            )
 
         # Offload heavy CPU tasks to a threadpool to avoid blocking the event loop
         # Default settings used here, could be passed from form if needed
@@ -90,10 +114,11 @@ async def upload_video(
             headers={"Content-Disposition": "attachment; filename=extracted_slides.pdf"}
         )
 
-    except Exception as e:
+    except Exception:
+        logger.exception("Error processing uploaded video")
         background_tasks.add_task(cleanup_session, session_dir)
         return HTMLResponse(
-            content=f'<div class="p-4 bg-red-100 text-red-700 rounded-lg">Error processing video: {str(e)}</div>',
+            content='<div class="p-4 bg-red-100 text-red-700 rounded-lg">Unable to process the video. Please try another file.</div>',
             status_code=500
         )
 
@@ -103,4 +128,4 @@ async def catch_all(request: Request, full_path: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=8000)

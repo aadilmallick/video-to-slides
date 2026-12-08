@@ -1,5 +1,6 @@
 import os
 import cv2
+import math
 import numpy as np
 from PIL import Image
 from pathlib import Path
@@ -18,49 +19,51 @@ def extract_slides_from_video(video_path, output_folder, threshold=0.05, sample_
         os.makedirs(output_folder)
 
     cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise ValueError(f"Could not open video file {video_path}")
+    try:
+        if not cap.isOpened():
+            raise ValueError(f"Could not open video file {video_path}")
 
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    if fps == 0:
-        fps = 30 # fallback
-    frame_interval = int(fps * sample_rate_seconds)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not math.isfinite(fps) or fps <= 0:
+            fps = 30
+        frame_interval = max(1, int(fps * sample_rate_seconds))
 
-    prev_frame = None
-    slide_count = 0
-    frame_idx = 0
+        prev_frame = None
+        slide_count = 0
+        frame_idx = 0
 
-    while cap.isOpened():
-        ret, frame = cap.read()
-        if not ret:
-            break
+        while cap.isOpened():
+            ret, frame = cap.read()
+            if not ret:
+                break
 
-        if frame_idx % frame_interval == 0:
-            gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if frame_idx % frame_interval == 0:
+                gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-            if prev_frame is not None:
-                diff = cv2.absdiff(gray_frame, prev_frame)
-                _, thresh = cv2.threshold(diff, 30, 255, cv2.THRESH_BINARY)
-                non_zero_count = np.count_nonzero(thresh)
+                if prev_frame is not None:
+                    diff = cv2.absdiff(gray_frame, prev_frame)
+                    _, thresh = cv2.threshold(diff, 30, 255, cv2.THRESH_BINARY)
+                    non_zero_count = np.count_nonzero(thresh)
 
-                total_pixels = gray_frame.size
-                change_percentage = non_zero_count / total_pixels
+                    total_pixels = gray_frame.size
+                    change_percentage = non_zero_count / total_pixels
 
-                if change_percentage > threshold:
+                    if change_percentage > threshold:
+                        slide_count += 1
+                        slide_path = os.path.join(output_folder, f"slide_{slide_count:03d}.avif")
+                        save_frame_as_avif(frame, slide_path)
+                else:
                     slide_count += 1
                     slide_path = os.path.join(output_folder, f"slide_{slide_count:03d}.avif")
                     save_frame_as_avif(frame, slide_path)
-            else:
-                slide_count += 1
-                slide_path = os.path.join(output_folder, f"slide_{slide_count:03d}.avif")
-                save_frame_as_avif(frame, slide_path)
 
-            prev_frame = gray_frame
+                prev_frame = gray_frame
 
-        frame_idx += 1
+            frame_idx += 1
 
-    cap.release()
-    return slide_count
+        return slide_count
+    finally:
+        cap.release()
 
 def natural_sort_key(path: Path):
     parts = re.split(r"(\d+)", path.stem)

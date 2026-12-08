@@ -1,4 +1,5 @@
 import argparse
+import math
 import os
 import cv2
 import numpy as np
@@ -22,7 +23,9 @@ def extract_slides(video_path, output_folder, threshold=0.05, sample_rate_second
         return
 
     fps = cap.get(cv2.CAP_PROP_FPS)
-    frame_interval = int(fps * sample_rate_seconds)
+    if not math.isfinite(fps) or fps <= 0:
+        fps = 30
+    frame_interval = max(1, int(fps * sample_rate_seconds))
     
     prev_frame = None
     slide_count = 0
@@ -80,4 +83,3 @@ if __name__ == "__main__":
         threshold=args.threshold, 
         sample_rate_seconds=args.interval
     )
-
