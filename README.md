@@ -1,8 +1,53 @@
 # Video to PDF Slide Extractor
 
-Upload a presentation video or provide a YouTube URL and download its extracted slides as a PDF. Supports automatic slide-change detection or extracting frames at specific timestamps (e.g. `0:01, 2:02, 25:43, 1:02:06`).
+[![Deploy to Fly.io](https://img.shields.io/badge/Deploy_to-Fly.io-7B3FE4?style=for-the-badge&logo=fly.io&logoColor=white)](https://fly.io/launch?repo=https://github.com/aadilmallick/video-to-slides)
 
-## Run
+Extract presentation slides from uploaded videos or YouTube URLs and download them as a clean, ordered PDF.
+
+## Features
+
+- **Video File Upload**: Upload local presentation videos (`MP4`, `AVI`, `MOV`, etc.).
+- **YouTube URL Support**: Download YouTube videos directly via `yt-dlp` (`youtube.com` and `youtu.be` links).
+- **Two Extraction Modes**:
+  - **Auto-detect slides**: Samples frames and detects slide transitions automatically.
+  - **Specific timestamps**: Extracts exact frames at a list of timestamps (e.g., `0:01, 2:02, 25:43, 1:02:06`).
+- **PDF Conversion**: Converts extracted AVIF frames into a single multi-page PDF.
+- **Automatic Cleanup**: Session directories are removed immediately after the PDF response is delivered (including on errors).
+
+---
+
+## Deploy to Fly.io
+
+### One-Click Deploy
+
+Click the button below to launch this containerized server on [Fly.io](https://fly.io):
+
+[![Deploy to Fly.io](https://img.shields.io/badge/Deploy_to-Fly.io-7B3FE4?style=for-the-badge&logo=fly.io&logoColor=white)](https://fly.io/launch?repo=https://github.com/aadilmallick/video-to-slides)
+
+### Deploy with Fly CLI
+
+1. Install [`flyctl`](https://fly.io/docs/flyctl/install/) and sign in:
+   ```sh
+   fly auth login
+   ```
+2. Launch and deploy using the included [fly.toml](fly.toml) and [Dockerfile](Dockerfile):
+   ```sh
+   fly launch --copy-config --yes
+   ```
+   Or deploy updates to an existing app:
+   ```sh
+   fly deploy
+   ```
+
+The included `fly.toml` configures:
+- Container build via `Dockerfile` (with `uv`, `yt-dlp`, `ffmpeg`, and OpenCV runtime libraries)
+- `HOST=0.0.0.0` and `PORT=8000` mapped to Fly's `http_service` with HTTPS enforced
+- Health checks on `GET /`
+- `1gb` shared-CPU VM with auto-stop/auto-start enabled
+
+---
+
+## Run Locally
 
 Install Python 3.14 and [uv](https://docs.astral.sh/uv/), then run:
 
@@ -33,7 +78,9 @@ processing failures. Configure an ingress/reverse-proxy request-body limit as
 well: FastAPI parses multipart uploads into temporary storage before the route
 handler runs. No authentication or per-user quotas are provided.
 
-## Frontend assets
+---
+
+## Frontend Assets
 
 Both pages serve committed local CSS and the upload page uses a local JavaScript
 module-free script. No CDN scripts or browser-side Tailwind compiler are needed.
@@ -59,4 +106,5 @@ node --check static/upload.js
 
 Tests cover invalid/missing upload types, untrusted filenames, size boundaries,
 generic error responses, session cleanup, invalid video metadata, capture release
-on failures, and actual video-to-AVIF-to-PDF conversion.
+on failures, YouTube URL validation and download handling, timestamp parsing and
+frame extraction, and actual video-to-AVIF-to-PDF conversion.
