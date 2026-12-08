@@ -6,13 +6,20 @@ from pathlib import Path
 from typing import Annotated
 
 import anyio
-from fastapi import BackgroundTasks, FastAPI, File, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from utils import convert_avif_to_pdf, extract_slides_from_video
+from utils import (
+    convert_avif_to_pdf,
+    download_youtube_video,
+    extract_frames_at_timestamps,
+    extract_slides_from_video,
+    parse_timestamps,
+    validate_youtube_url,
+)
 
 app = FastAPI()
 logger = logging.getLogger(__name__)
@@ -51,7 +58,9 @@ async def index(request: Request):
 
 @app.post("/video-upload")
 async def upload_video(
-    background_tasks: BackgroundTasks, file: Annotated[UploadFile, File()]
+    background_tasks: BackgroundTasks,
+    file: Annotated[UploadFile, File()],
+    timestamps: Annotated[str | None, Form()] = None,
 ):
     """Validate and process a bounded upload, then deliver its PDF and clean up."""
     # Validate file type
@@ -60,6 +69,18 @@ async def upload_video(
         return PlainTextResponse(
             content="Error: Please upload a valid video file.", status_code=400
         )
+
+    parsed_timestamps: list[float] | None = None
+    if timestamps and timestamps.strip():
+        try:
+            parsed_timestamps = parse_timestamps(timestamps)
+        except ValueError:
+            await file.close()
+            logger.exception("Invalid timestamps provided")
+            return PlainTextResponse(
+                content="Error: Invalid timestamps. Use SS, MM:SS, or HH:MM:SS format.",
+                status_code=400,
+            )
 
     session_id = str(uuid.uuid4())
     session_dir = UPLOAD_DIR / session_id
@@ -83,17 +104,25 @@ async def upload_video(
                     )
                 await anyio.to_thread.run_sync(buffer.write, chunk)
 
-        # Offload heavy CPU tasks to a threadpool to avoid blocking the event loop
-        # Default settings used here, could be passed from form if needed
-        settings = ExtractionSettings()
+        if parsed_timestamps is not None:
+            slide_count = await anyio.to_thread.run_sync(
+                extract_frames_at_timestamps,
+                video_path,
+                slides_dir,
+                parsed_timestamps,
+            )
+        else:
+            # Offload heavy CPU tasks to a threadpool to avoid blocking the event loop
+            # Default settings used here, could be passed from form if needed
+            settings = ExtractionSettings()
 
-        slide_count = await anyio.to_thread.run_sync(
-            extract_slides_from_video,
-            video_path,
-            slides_dir,
-            settings.threshold,
-            settings.sample_rate,
-        )
+            slide_count = await anyio.to_thread.run_sync(
+                extract_slides_from_video,
+                video_path,
+                slides_dir,
+                settings.threshold,
+                settings.sample_rate,
+            )
 
         if slide_count == 0:
             return PlainTextResponse(
@@ -127,6 +156,97 @@ async def upload_video(
         )
     finally:
         await file.close()
+
+
+@app.post("/youtube-upload")
+async def process_youtube_video(
+    background_tasks: BackgroundTasks,
+    youtube_url: Annotated[str, Form()],
+    timestamps: Annotated[str | None, Form()] = None,
+):
+    """Download a YouTube video, extract slides or timestamped frames, and return a PDF."""
+    try:
+        valid_url = validate_youtube_url(youtube_url)
+    except ValueError:
+        logger.exception("Invalid YouTube URL")
+        return PlainTextResponse(
+            content="Error: Please enter a valid YouTube URL.",
+            status_code=400,
+        )
+
+    parsed_timestamps: list[float] | None = None
+    if timestamps and timestamps.strip():
+        try:
+            parsed_timestamps = parse_timestamps(timestamps)
+        except ValueError:
+            logger.exception("Invalid timestamps provided")
+            return PlainTextResponse(
+                content="Error: Invalid timestamps. Use SS, MM:SS, or HH:MM:SS format.",
+                status_code=400,
+            )
+
+    session_id = str(uuid.uuid4())
+    session_dir = UPLOAD_DIR / session_id
+    session_dir.mkdir()
+
+    slides_dir = session_dir / "slides"
+    pdf_path = session_dir / "extracted_slides.pdf"
+    background_tasks.add_task(cleanup_session, session_dir)
+
+    try:
+        video_path = await anyio.to_thread.run_sync(
+            download_youtube_video,
+            valid_url,
+            session_dir,
+            MAX_UPLOAD_BYTES,
+        )
+
+        if parsed_timestamps is not None:
+            slide_count = await anyio.to_thread.run_sync(
+                extract_frames_at_timestamps,
+                video_path,
+                slides_dir,
+                parsed_timestamps,
+            )
+        else:
+            settings = ExtractionSettings()
+            slide_count = await anyio.to_thread.run_sync(
+                extract_slides_from_video,
+                video_path,
+                slides_dir,
+                settings.threshold,
+                settings.sample_rate,
+            )
+
+        if slide_count == 0:
+            return PlainTextResponse(
+                content="No slides were detected in the video. Try a different video or adjust settings.",
+                status_code=200,
+            )
+
+        await anyio.to_thread.run_sync(convert_avif_to_pdf, slides_dir, pdf_path)
+
+        return FileResponse(
+            path=pdf_path,
+            filename="extracted_slides.pdf",
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": "attachment; filename=extracted_slides.pdf"
+            },
+        )
+
+    except ValueError:
+        logger.exception("Invalid YouTube video or timestamps during processing")
+        return PlainTextResponse(
+            content="Error processing YouTube video. Please check the URL and timestamps.",
+            status_code=400,
+        )
+    except Exception:
+        logger.exception("Unexpected YouTube processing failure")
+        return PlainTextResponse(
+            content="Unexpected error processing YouTube video.",
+            status_code=500,
+        )
 
 
 @app.get("/{full_path:path}", response_class=HTMLResponse)

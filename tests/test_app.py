@@ -120,3 +120,102 @@ def test_errors_are_generic_and_cleanup(
     assert secret not in response.text
     assert secret in caplog.text
     assert not list(main.UPLOAD_DIR.iterdir())
+
+
+def test_video_upload_with_timestamps(client, monkeypatch):
+    """Extract frames at provided timestamps for uploaded videos."""
+    captured = {}
+
+    def extract_ts(video, slides, timestamps):
+        captured["timestamps"] = timestamps
+        return 2
+
+    def convert(slides, pdf):
+        pdf.write_bytes(b"%PDF-1.4\nfixture")
+
+    monkeypatch.setattr(main, "extract_frames_at_timestamps", extract_ts)
+    monkeypatch.setattr(main, "convert_avif_to_pdf", convert)
+    response = client.post(
+        "/video-upload",
+        files={"file": ("test.mp4", b"video data", "video/mp4")},
+        data={"timestamps": "0:01, 1:02:06"},
+    )
+    assert response.status_code == 200
+    assert response.content.startswith(b"%PDF")
+    assert captured["timestamps"] == [1.0, 3726.0]
+
+
+def test_youtube_invalid_url_and_timestamps(client, monkeypatch):
+    """Reject invalid YouTube URLs or timestamps before downloading."""
+    download = Mock()
+    monkeypatch.setattr(main, "download_youtube_video", download)
+
+    bad_url = client.post(
+        "/youtube-upload", data={"youtube_url": "https://example.com/video"}
+    )
+    assert bad_url.status_code == 400
+    assert download.call_count == 0
+
+    bad_ts = client.post(
+        "/youtube-upload",
+        data={
+            "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "timestamps": "invalid",
+        },
+    )
+    assert bad_ts.status_code == 400
+    assert download.call_count == 0
+
+
+@pytest.mark.parametrize("timestamps", [None, "0:01, 2:02"])
+def test_youtube_upload_success_and_cleanup(client, monkeypatch, timestamps):
+    """Download YouTube video, run auto or timestamp extraction, and clean up."""
+
+    def fake_download(url, output_dir, max_bytes):
+        video = output_dir / "youtube_video.mp4"
+        video.write_bytes(b"yt-video")
+        return video
+
+    extract_auto = Mock(return_value=1)
+    extract_ts = Mock(return_value=2)
+
+    def convert(slides, pdf):
+        pdf.write_bytes(b"%PDF-1.4\nfixture")
+
+    monkeypatch.setattr(main, "download_youtube_video", fake_download)
+    monkeypatch.setattr(main, "extract_slides_from_video", extract_auto)
+    monkeypatch.setattr(main, "extract_frames_at_timestamps", extract_ts)
+    monkeypatch.setattr(main, "convert_avif_to_pdf", convert)
+
+    data = {"youtube_url": "https://youtu.be/dQw4w9WgXcQ"}
+    if timestamps is not None:
+        data["timestamps"] = timestamps
+
+    response = client.post("/youtube-upload", data=data)
+    assert response.status_code == 200
+    assert response.content.startswith(b"%PDF")
+    if timestamps is None:
+        extract_auto.assert_called_once()
+        extract_ts.assert_not_called()
+    else:
+        extract_ts.assert_called_once()
+        assert extract_ts.call_args[0][2] == [1.0, 122.0]
+        extract_auto.assert_not_called()
+    assert not list(main.UPLOAD_DIR.iterdir())
+
+
+@pytest.mark.parametrize("error, expected", [(ValueError, 400), (RuntimeError, 500)])
+def test_youtube_errors_are_generic_and_cleanup(
+    client, monkeypatch, caplog, error, expected
+):
+    """Log YouTube failures server-side without leaking internals and clean up."""
+    secret = "<script>alert('xss')</script>/private/server/path"
+    monkeypatch.setattr(main, "download_youtube_video", Mock(side_effect=error(secret)))
+    response = client.post(
+        "/youtube-upload",
+        data={"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+    )
+    assert response.status_code == expected
+    assert secret not in response.text
+    assert secret in caplog.text
+    assert not list(main.UPLOAD_DIR.iterdir())

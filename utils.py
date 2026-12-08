@@ -127,3 +127,154 @@ def convert_avif_to_pdf(avif_folder, output_pdf_path):
         append_images=remaining_pages,
     )
     return output_pdf
+
+
+_TIMESTAMP_RE = re.compile(
+    r"^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:\.\d+)?)$|^(\d+(?:\.\d+)?)$"
+)
+
+
+def parse_timestamps(raw_timestamps: str) -> list[float]:
+    """Parse comma- or whitespace-separated timestamps into seconds."""
+    if not raw_timestamps or not raw_timestamps.strip():
+        raise ValueError("Please provide at least one timestamp.")
+
+    tokens = [
+        token.strip()
+        for token in re.split(r"[\s,]+", raw_timestamps.strip())
+        if token.strip()
+    ]
+    if not tokens:
+        raise ValueError("Please provide at least one timestamp.")
+
+    parsed: list[float] = []
+    for token in tokens:
+        match = _TIMESTAMP_RE.match(token)
+        if not match:
+            raise ValueError(
+                f"Invalid timestamp '{token}'. Use SS, MM:SS, or HH:MM:SS format."
+            )
+        hours_str, minutes_str, seconds_str, total_seconds_str = match.groups()
+        if total_seconds_str is not None:
+            seconds = float(total_seconds_str)
+        else:
+            hours = int(hours_str) if hours_str is not None else 0
+            minutes = int(minutes_str)
+            sec = float(seconds_str)
+            if sec >= 60:
+                raise ValueError(
+                    f"Invalid timestamp '{token}'. Seconds must be less than 60."
+                )
+            seconds = hours * 3600 + minutes * 60 + sec
+
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(f"Invalid timestamp '{token}'.")
+        parsed.append(seconds)
+
+    return parsed
+
+
+def extract_frames_at_timestamps(
+    video_path, output_folder, timestamps: list[float]
+) -> int:
+    """Extract specific video frames at the given timestamps (in seconds) as AVIF files."""
+    if not timestamps:
+        raise ValueError("Please provide at least one timestamp.")
+    for ts in timestamps:
+        if not math.isfinite(ts) or ts < 0:
+            raise ValueError("Timestamps must be non-negative and finite.")
+
+    if not os.path.exists(output_folder):
+        os.makedirs(output_folder)
+
+    cap = cv2.VideoCapture(str(video_path))
+    try:
+        if not cap.isOpened():
+            raise ValueError(f"Could not open video file {video_path}")
+
+        slide_count = 0
+        for ts_seconds in timestamps:
+            cap.set(cv2.CAP_PROP_POS_MSEC, ts_seconds * 1000.0)
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                raise ValueError(
+                    f"Timestamp {ts_seconds:.2f}s is out of range for this video."
+                )
+            slide_count += 1
+            slide_path = os.path.join(output_folder, f"slide_{slide_count:03d}.avif")
+            save_frame_as_avif(frame, slide_path)
+    finally:
+        cap.release()
+
+    return slide_count
+
+
+_ALLOWED_YOUTUBE_HOSTS = frozenset(
+    {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com",
+        "youtu.be",
+    }
+)
+
+
+def validate_youtube_url(url: str) -> str:
+    """Validate that a URL is an HTTP(S) YouTube URL."""
+    from urllib.parse import urlparse
+
+    cleaned = (url or "").strip()
+    parsed = urlparse(cleaned)
+    hostname = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or hostname not in _ALLOWED_YOUTUBE_HOSTS
+        or (not parsed.path.strip("/") and not parsed.query)
+    ):
+        raise ValueError("Please enter a valid YouTube URL.")
+    return cleaned
+
+
+def download_youtube_video(
+    url: str, output_dir: Path, max_bytes: int = 500 * 1024 * 1024
+) -> Path:
+    """Download a YouTube video into output_dir using yt-dlp and return its path."""
+    import yt_dlp
+
+    valid_url = validate_youtube_url(url)
+    output_path = Path(output_dir)
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    ydl_opts = {
+        "format": "bestvideo[ext=mp4]/best[ext=mp4]/best",
+        "outtmpl": str(output_path / "youtube_video.%(ext)s"),
+        "noplaylist": True,
+        "max_filesize": max_bytes,
+        "quiet": True,
+        "no_warnings": True,
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(valid_url, download=True)
+            downloaded = Path(ydl.prepare_filename(info)) if info else None
+    except yt_dlp.utils.DownloadError as exc:
+        raise ValueError("Could not download the YouTube video.") from exc
+
+    if downloaded is None or not downloaded.is_file():
+        candidates = list(output_path.glob("youtube_video.*"))
+        downloaded = candidates[0] if candidates else None
+
+    if downloaded is None or not downloaded.is_file():
+        raise ValueError("Could not download the YouTube video.")
+
+    size = downloaded.stat().st_size
+    if size == 0:
+        raise ValueError("Downloaded YouTube video is empty.")
+    if size > max_bytes:
+        raise ValueError("Downloaded YouTube video exceeds the maximum allowed size.")
+
+    return downloaded
