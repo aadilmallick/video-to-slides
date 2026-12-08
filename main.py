@@ -1,61 +1,87 @@
+import logging
 import os
 import shutil
 import uuid
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request, BackgroundTasks
-from fastapi.responses import HTMLResponse, FileResponse
+from typing import Annotated
+
+import anyio
+from fastapi import BackgroundTasks, FastAPI, File, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-import anyio
-from utils import extract_slides_from_video, convert_avif_to_pdf
+
+from utils import convert_avif_to_pdf, extract_slides_from_video
 
 app = FastAPI()
+logger = logging.getLogger(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 # Setup directories
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
+MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 # Templates
-templates = Jinja2Templates(directory="templates")
+templates = Jinja2Templates(directory=BASE_DIR / "templates")
+
 
 # Pydantic model for processing settings (demonstrating usage)
 class ExtractionSettings(BaseModel):
+    """Validated defaults for slide extraction."""
+
     threshold: float = Field(0.05, ge=0.0, le=1.0)
     sample_rate: int = Field(5, ge=1)
+
 
 def cleanup_session(session_dir: Path):
     """Background task to remove processed files."""
     if session_dir.exists():
         shutil.rmtree(session_dir)
 
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
+    """Render the upload page."""
     return templates.TemplateResponse(request, "index.html")
+
 
 @app.post("/video-upload")
 async def upload_video(
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...)
+    background_tasks: BackgroundTasks, file: Annotated[UploadFile, File()]
 ):
+    """Validate and process a bounded upload, then deliver its PDF and clean up."""
     # Validate file type
-    if not file.content_type.startswith("video/"):
-        return HTMLResponse(
-            content='<div class="p-4 bg-red-100 text-red-700 rounded-lg">Error: Please upload a valid video file.</div>',
-            status_code=400
+    if not (file.content_type or "").startswith("video/"):
+        await file.close()
+        return PlainTextResponse(
+            content="Error: Please upload a valid video file.", status_code=400
         )
 
     session_id = str(uuid.uuid4())
     session_dir = UPLOAD_DIR / session_id
     session_dir.mkdir()
 
-    video_path = session_dir / file.filename
+    video_path = session_dir / "input_video"
     slides_dir = session_dir / "slides"
     pdf_path = session_dir / "extracted_slides.pdf"
+    background_tasks.add_task(cleanup_session, session_dir)
 
     try:
         # Save uploaded file
+        bytes_written = 0
         with video_path.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+                bytes_written += len(chunk)
+                if bytes_written > MAX_UPLOAD_BYTES:
+                    return PlainTextResponse(
+                        "Error: Uploaded video is too large (maximum 500 MiB).",
+                        status_code=413,
+                    )
+                await anyio.to_thread.run_sync(buffer.write, chunk)
 
         # Offload heavy CPU tasks to a threadpool to avoid blocking the event loop
         # Default settings used here, could be passed from form if needed
@@ -66,41 +92,52 @@ async def upload_video(
             video_path,
             slides_dir,
             settings.threshold,
-            settings.sample_rate
+            settings.sample_rate,
         )
 
         if slide_count == 0:
-            background_tasks.add_task(cleanup_session, session_dir)
-            return HTMLResponse(
-                content='<div class="p-4 bg-yellow-100 text-yellow-700 rounded-lg">No slides were detected in the video. Try a different video or adjust settings.</div>',
-                status_code=200
+            return PlainTextResponse(
+                content="No slides were detected in the video. Try a different video or adjust settings.",
+                status_code=200,
             )
 
         # Convert to PDF in threadpool
         await anyio.to_thread.run_sync(convert_avif_to_pdf, slides_dir, pdf_path)
-
-        # Schedule cleanup after sending the file
-        background_tasks.add_task(cleanup_session, session_dir)
 
         # Return PDF as download
         return FileResponse(
             path=pdf_path,
             filename="extracted_slides.pdf",
             media_type="application/pdf",
-            headers={"Content-Disposition": "attachment; filename=extracted_slides.pdf"}
+            headers={
+                "Content-Disposition": "attachment; filename=extracted_slides.pdf"
+            },
         )
 
-    except Exception as e:
-        background_tasks.add_task(cleanup_session, session_dir)
-        return HTMLResponse(
-            content=f'<div class="p-4 bg-red-100 text-red-700 rounded-lg">Error processing video: {str(e)}</div>',
-            status_code=500
+    except ValueError:
+        logger.exception("Invalid video during processing")
+        return PlainTextResponse(
+            "Error processing video. Please upload a valid video file.",
+            status_code=400,
         )
+    except Exception:
+        logger.exception("Unexpected video processing failure")
+        return PlainTextResponse(
+            content="Unexpected error processing video.", status_code=500
+        )
+    finally:
+        await file.close()
+
 
 @app.get("/{full_path:path}", response_class=HTMLResponse)
 async def catch_all(request: Request, full_path: str):
+    """Render the custom not-found page for unmatched routes."""
     return templates.TemplateResponse(request, "404.html", status_code=404)
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    uvicorn.run(
+        app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000"))
+    )

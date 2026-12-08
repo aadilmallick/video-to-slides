@@ -6,13 +6,15 @@
 # ]
 # ///
 
-from pathlib import Path
-from PIL import Image
-import pillow_avif  # noqa: F401
 import sys
+from pathlib import Path
+
+import pillow_avif  # noqa: F401
+from PIL import Image
 
 
 def natural_sort_key(path: Path):
+    """Return a numeric-aware sorting key for slide filenames."""
     import re
 
     parts = re.split(r"(\d+)", path.stem)
@@ -20,6 +22,7 @@ def natural_sort_key(path: Path):
 
 
 def main():
+    """Convert the command-line input directory into one ordered PDF."""
     if len(sys.argv) != 3:
         print(
             "Usage: python avif_to_pdf.py <input-directory> <output.pdf>",
