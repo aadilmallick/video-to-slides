@@ -1,6 +1,7 @@
 # fly.toml app configuration file for Video to PDF Slide Extractor
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 
+app = 'video-to-slides'
 primary_region = 'iad'
 
 [build]
